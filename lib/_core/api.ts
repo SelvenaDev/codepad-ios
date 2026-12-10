@@ -74,6 +74,20 @@ export async function apiCall<T>(endpoint: string, options: RequestInit = {}): P
   }
 }
 
+export type CodeExecutionResult = {
+  ok: boolean;
+  output: string;
+  error?: string;
+  durationMs: number;
+};
+
+export function runCode(code: string, language: "javascript" | "typescript" | "tsx") {
+  return apiCall<CodeExecutionResult>("/api/execute", {
+    method: "POST",
+    body: JSON.stringify({ code, language }),
+  });
+}
+
 // OAuth callback handler - exchange code for session token
 // Calls /api/oauth/mobile endpoint which returns JSON with app_session_id and user
 export async function exchangeOAuthCode(

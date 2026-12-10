@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { ComponentProps } from "react";
+import { runCode, type CodeExecutionResult } from "@/lib/_core/api";
 
 type IconName = ComponentProps<typeof MaterialIcons>["name"];
 type FileKind = "tsx" | "ts" | "json" | "md";
@@ -173,6 +174,18 @@ export const spacing = {
 };`,
   },
   {
+    id: "scratch",
+    name: "scratch.ts",
+    path: "scratch.ts",
+    folder: "root",
+    kind: "ts",
+    content: `const user = "Ryouse1";
+const message: string = "Hello, " + user + "!";
+
+console.log(message);
+console.log({ ready: true, runtime: "CodePad" });`,
+  },
+  {
     id: "package",
     name: "package.json",
     path: "package.json",
@@ -270,12 +283,14 @@ export default function HomeScreen() {
   const [dark, setDark] = useState(true);
   const palette = dark ? DARK : LIGHT;
   const [activeId, setActiveId] = useState("app");
-  const [openTabs, setOpenTabs] = useState(["app", "readme"]);
+  const [openTabs, setOpenTabs] = useState(["app", "scratch"]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ src: true, components: false, hooks: false, theme: false });
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [running, setRunning] = useState(false);
+  const [execution, setExecution] = useState<CodeExecutionResult | null>(null);
 
   const activeFile = FILES.find((file) => file.id === activeId) ?? FILES[0];
   const activeContent = drafts[activeFile.id] ?? activeFile.content;
@@ -310,6 +325,23 @@ export default function HomeScreen() {
 
   function updateDraft(value: string) {
     setDrafts((current) => ({ ...current, [activeFile.id]: value }));
+  }
+
+  async function runActiveCode() {
+    if (activeFile.kind !== "ts" && activeFile.kind !== "tsx") {
+      setExecution({ ok: false, output: "", error: "Run supports TypeScript and TSX files only", durationMs: 0 });
+      return;
+    }
+    setRunning(true);
+    setExecution(null);
+    try {
+      const result = await runCode(activeContent, activeFile.kind === "tsx" ? "tsx" : "typescript");
+      setExecution(result);
+    } catch (error) {
+      setExecution({ ok: false, output: "", error: error instanceof Error ? error.message : "Could not reach the execution server", durationMs: 0 });
+    } finally {
+      setRunning(false);
+    }
   }
 
   return (
@@ -452,11 +484,35 @@ export default function HomeScreen() {
               <Text style={[styles.breadcrumb, { color: palette.text }]}>{activeFile.name}</Text>
               {isDirty && <Text style={[styles.unsavedLabel, { color: palette.accent }]}>UNSAVED</Text>}
             </View>
-            <Pressable onPress={() => setEditing((value) => !value)} style={({ pressed }) => [styles.editButton, { backgroundColor: pressed ? palette.accentSoft : "transparent" }]}>
-              <Icon name={editing ? "done" : "edit"} size={17} color={palette.accent} />
-              <Text style={[styles.editButtonText, { color: palette.accent }]}>{editing ? "Done" : "Edit"}</Text>
-            </Pressable>
+            <View style={styles.editorActions}>
+              <Pressable disabled={running} onPress={runActiveCode} style={({ pressed }) => [styles.runButton, { backgroundColor: pressed ? palette.accentSoft : palette.accent, opacity: running ? 0.6 : 1 }]}>
+                <Icon name={running ? "hourglass-top" : "play-arrow"} size={17} color={dark ? "#06131B" : "#FFFFFF"} />
+                <Text style={[styles.runButtonText, { color: dark ? "#06131B" : "#FFFFFF" }]}>{running ? "Run…" : "Run"}</Text>
+              </Pressable>
+              <Pressable onPress={() => setEditing((value) => !value)} style={({ pressed }) => [styles.editButton, { backgroundColor: pressed ? palette.accentSoft : "transparent" }]}>
+                <Icon name={editing ? "done" : "edit"} size={17} color={palette.accent} />
+                <Text style={[styles.editButtonText, { color: palette.accent }]}>{editing ? "Done" : "Edit"}</Text>
+              </Pressable>
+            </View>
           </View>
+
+          {execution && (
+            <View style={[styles.executionPanel, { backgroundColor: palette.panelRaised, borderBottomColor: palette.border }]}>
+              <View style={styles.executionHeader}>
+                <View style={styles.statusGroup}>
+                  <Icon name={execution.ok ? "check-circle" : "error"} size={16} color={execution.ok ? palette.green : palette.pink} />
+                  <Text style={[styles.executionTitle, { color: palette.text }]}>{execution.ok ? "Execution complete" : "Execution failed"}</Text>
+                  <Text style={[styles.executionTime, { color: palette.muted }]}>{execution.durationMs}ms</Text>
+                </View>
+                <Pressable onPress={() => setExecution(null)} hitSlop={8} accessibilityLabel="Close execution output">
+                  <Icon name="close" size={17} color={palette.muted} />
+                </Pressable>
+              </View>
+              {!!execution.output && <Text selectable style={[styles.executionOutput, { color: palette.code }]}>{execution.output}</Text>}
+              {!!execution.error && <Text selectable style={[styles.executionError, { color: palette.pink }]}>{execution.error}</Text>}
+              {!execution.output && !execution.error && <Text style={[styles.executionEmpty, { color: palette.muted }]}>No console output</Text>}
+            </View>
+          )}
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.codeHorizontal}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.codeVertical} keyboardShouldPersistTaps="handled">
@@ -561,8 +617,18 @@ const styles = StyleSheet.create({
   breadcrumbMuted: { fontSize: 11, fontWeight: "600" },
   breadcrumb: { fontSize: 11, fontWeight: "800" },
   unsavedLabel: { fontSize: 9, fontWeight: "800", letterSpacing: 0.6, marginLeft: 5 },
+  editorActions: { flexDirection: "row", alignItems: "center", gap: 4 },
+  runButton: { minHeight: 36, paddingHorizontal: 11, borderRadius: 9, flexDirection: "row", alignItems: "center", gap: 5 },
+  runButtonText: { fontSize: 12, fontWeight: "900" },
   editButton: { minHeight: 44, paddingHorizontal: 8, borderRadius: 8, flexDirection: "row", alignItems: "center", gap: 5 },
   editButtonText: { fontSize: 12, fontWeight: "800" },
+  executionPanel: { paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, gap: 7 },
+  executionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  executionTitle: { fontSize: 12, fontWeight: "800" },
+  executionTime: { fontSize: 10, fontWeight: "700" },
+  executionOutput: { fontFamily: "monospace", fontSize: 12, lineHeight: 18 },
+  executionError: { fontFamily: "monospace", fontSize: 12, lineHeight: 18 },
+  executionEmpty: { fontSize: 12, fontWeight: "600" },
   codeHorizontal: { minWidth: "100%", paddingRight: 28 },
   codeVertical: { paddingTop: 12, paddingBottom: 24, minWidth: 500 },
   codeLine: { minHeight: 22, paddingRight: 18, flexDirection: "row", alignItems: "flex-start" },

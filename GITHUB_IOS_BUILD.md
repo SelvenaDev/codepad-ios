@@ -6,6 +6,8 @@
 
 ダウンロードしたIPAをiPhoneのSideInstallerへ渡し、SideInstaller側でApple IDを使って署名してインストールする。SideInstaller公式サイトも、アプリを取得してApple IDで署名し、端末へインストールする方式を案内している。
 
+実行がステップ開始前に `cancelled` になり、Actionsログが空の場合は、コードのビルドエラーではなくGitHubアカウント側でmacOS runnerが利用できない状態である。非公開リポジトリでは、GitHub Actionsの請求設定と利用可能なActions分数を確認してから、同じワークフローを再実行する。リポジトリを公開へ変更する必要はない。
+
 参照元:
 
 - https://sideinstaller.net/

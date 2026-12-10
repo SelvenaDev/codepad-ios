@@ -282,7 +282,7 @@ function highlightLine(line: string, palette: Palette) {
 export default function HomeScreen() {
   const [dark, setDark] = useState(true);
   const palette = dark ? DARK : LIGHT;
-  const [activeId, setActiveId] = useState("app");
+  const [activeId, setActiveId] = useState("scratch");
   const [openTabs, setOpenTabs] = useState(["app", "scratch"]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ src: true, components: false, hooks: false, theme: false });
   const [searchOpen, setSearchOpen] = useState(false);

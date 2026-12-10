@@ -1,9 +1,13 @@
-# GitHubからiOS IPAを作る
+# GitHubからSideInstaller用IPAを作る
 
-このプロジェクトには `.github/workflows/ios-ipa.yml` があり、GitHub Actionsの手動実行からiOS IPAを生成する。Actions画面で `Build iOS IPA` を選び、`Run workflow` の `preview` は登録済み端末向け、`production` はApp Store／TestFlight向けに使う。
+このプロジェクトには `.github/workflows/ios-ipa.yml` があり、GitHub Actionsの手動実行からApple署名なしのiOS IPAを生成する。Actions画面で `Build unsigned iOS IPA for SideInstaller` を選び、`Run workflow` を押す。完了後にArtifactsから `CodePad-SideInstaller-unsigned-ipa` をダウンロードする。
 
-リポジトリの Settings → Secrets and variables → Actions に、Expoアカウントのアクセストークンを `EXPO_TOKEN` として登録する。ExpoプロジェクトがまだEASプロジェクトに紐づいていない場合は、Expoアカウントで一度 `eas init` を実行して生成されたEASプロジェクトIDを `app.config.ts` の `extra.eas.projectId` に保存し、その変更をGitHubへpushする。
+このワークフローはmacOS runner上でExpoのiOSプロジェクトを生成し、CocoaPodsを導入して、Xcode archiveを `CODE_SIGNING_ALLOWED=NO` で作る。GitHub SecretsへApple ID、証明書、秘密鍵、Expo tokenを登録する必要はない。
 
-`preview` IPAを実機へ入れるには、Apple Developerで端末UDIDを登録する。`production` はApple Developerの署名情報とApp Store Connect設定が必要になる。GitHub Actionsは完了後にIPAをArtifactsへ保存する。
+ダウンロードしたIPAをiPhoneのSideInstallerへ渡し、SideInstaller側でApple IDを使って署名してインストールする。SideInstaller公式サイトも、アプリを取得してApple IDで署名し、端末へインストールする方式を案内している。
 
-実行サーバーはWebDevのAPIとして動作し、GitHub ActionsのiOSビルドには含めない。アプリのRunボタンはPreviewまたはExpo Goから、現在のAPIサーバーへ接続する。
+参照元:
+
+- https://sideinstaller.net/
+- https://github.com/FrizzleM/SideInstaller
+- https://github.com/FrizzleM/SideInstaller-Signed

@@ -1,25 +1,13 @@
-name: Build iOS IPA
+name: Build unsigned iOS IPA for SideInstaller
 
 on:
   workflow_dispatch:
-    inputs:
-      profile:
-        description: EAS build profile
-        required: true
-        default: preview
-        type: choice
-        options:
-          - preview
-          - production
 
 jobs:
   build-ios:
-    name: Build iOS IPA
+    name: Build unsigned IPA
     runs-on: macos-14
-    timeout-minutes: 45
-    env:
-      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-      PROFILE: ${{ inputs.profile }}
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,38 +23,57 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Enable pnpm
-        run: corepack enable
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Validate Expo project
-        run: npx expo config --type public --json >/tmp/expo-config.json
+      - name: Generate native iOS project
+        run: npx expo prebuild --platform ios --no-install
 
-      - name: Build IPA with EAS
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        run: pod install
+
+      - name: Archive without Apple signing
+        shell: bash
         run: |
-          if [ -z "$EXPO_TOKEN" ]; then
-            echo "EXPO_TOKEN secret is required."
+          set -euo pipefail
+          WORKSPACE="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          if [ -z "$WORKSPACE" ]; then
+            echo "No iOS workspace was generated."
             exit 1
           fi
-          npx eas-cli@latest build \
-            --platform ios \
-            --profile "$PROFILE" \
-            --non-interactive \
-            --wait
+          SCHEME="$(xcodebuild -list -workspace "$WORKSPACE" | awk '/Schemes:/{found=1; next} found && NF {print $1; exit}')"
+          if [ -z "$SCHEME" ]; then
+            echo "No Xcode scheme was found in $WORKSPACE."
+            exit 1
+          fi
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/CodePad.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            archive
 
-      - name: Download IPA
+      - name: Package unsigned IPA
+        shell: bash
         run: |
-          npx eas-cli@latest build:download \
-            --platform ios \
-            --latest \
-            --non-interactive \
-            --output "CodePad-${PROFILE}.ipa"
+          set -euo pipefail
+          APP_PATH="$(find "$RUNNER_TEMP/CodePad.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
+          if [ -z "$APP_PATH" ]; then
+            echo "No archived iOS app was found."
+            exit 1
+          fi
+          rm -rf Payload CodePad-SideInstaller.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry CodePad-SideInstaller.ipa Payload
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CodePad-${{ inputs.profile }}-ipa
-          path: CodePad-${{ inputs.profile }}.ipa
+          name: CodePad-SideInstaller-unsigned-ipa
+          path: CodePad-SideInstaller.ipa
           if-no-files-found: error

@@ -1,8 +1,8 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { StatusBar } from "expo-status-bar";
-import { useMemo, useState } from "react";
+import { Alert, Platform, Pressable, useWindowDimensions } from "react-native";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,10 +11,11 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { ComponentProps } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { runCode, type CodeExecutionResult } from "@/lib/_core/api";
 
 type IconName = ComponentProps<typeof MaterialIcons>["name"];
-type FileKind = "tsx" | "ts" | "json" | "md";
+type FileKind = "tsx" | "ts" | "js" | "json" | "md" | "txt";
 
 type FileItem = {
   id: string;
@@ -141,7 +142,8 @@ export function EditorHeader({ title }: { title: string }) {
     path: "src/hooks/workspace.ts",
     folder: "hooks",
     kind: "ts",
-    content: `import { useMemo, useState } from "react";
+    content: `import { Alert, Platform, Pressable, useWindowDimensions } from "react-native";
+import { useEffect, useMemo, useState } from "react";
 
 export function useWorkspace() {
   const [activeId, setActiveId] = useState("app");
@@ -223,6 +225,8 @@ Keep changes small, visible, and easy to review.`,
   },
 ];
 
+const STORAGE_KEY = "codepad.workspace.v1";
+
 const NESTED_FOLDERS = [
   { id: "components", name: "components", files: ["editor-header"] },
   { id: "hooks", name: "hooks", files: ["workspace"] },
@@ -257,6 +261,8 @@ function fileColor(kind: FileKind, palette: Palette) {
   if (kind === "tsx") return palette.accent;
   if (kind === "ts") return palette.purple;
   if (kind === "json") return palette.yellow;
+  if (kind === "js") return palette.orange;
+  if (kind === "txt") return palette.muted;
   return palette.orange;
 }
 
@@ -282,6 +288,8 @@ function highlightLine(line: string, palette: Palette) {
 export default function HomeScreen() {
   const [dark, setDark] = useState(true);
   const palette = dark ? DARK : LIGHT;
+  const { width } = useWindowDimensions();
+  const [files, setFiles] = useState<FileItem[]>(FILES);
   const [activeId, setActiveId] = useState("scratch");
   const [openTabs, setOpenTabs] = useState(["app", "scratch"]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ src: true, components: false, hooks: false, theme: false });
@@ -292,19 +300,33 @@ export default function HomeScreen() {
   const [running, setRunning] = useState(false);
   const [execution, setExecution] = useState<CodeExecutionResult | null>(null);
 
-  const activeFile = FILES.find((file) => file.id === activeId) ?? FILES[0];
+  useEffect(() => {
+    AsyncStorage.getItem(STORAGE_KEY).then((saved) => {
+      if (!saved) return;
+      try {
+        const parsed = JSON.parse(saved) as FileItem[];
+        if (Array.isArray(parsed) && parsed.length) setFiles(parsed);
+      } catch { /* use the starter workspace */ }
+    });
+  }, []);
+
+  useEffect(() => {
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(files)).catch(() => undefined);
+  }, [files]);
+
+  const activeFile = files.find((file) => file.id === activeId) ?? files[0];
   const activeContent = drafts[activeFile.id] ?? activeFile.content;
   const isDirty = activeContent !== activeFile.content;
   const activeParent = activeFile.path.split("/").slice(0, -1).join(" / ") || "root";
 
   const searchResults = useMemo(() => {
     const value = query.trim().toLowerCase();
-    if (!value) return FILES;
-    return FILES.filter((file) => {
+    if (!value) return files;
+    return files.filter((file) => {
       const content = drafts[file.id] ?? file.content;
       return file.name.toLowerCase().includes(value) || file.path.toLowerCase().includes(value) || content.toLowerCase().includes(value);
     });
-  }, [drafts, query]);
+  }, [drafts, files, query]);
 
   function openFile(id: string) {
     setActiveId(id);
@@ -325,6 +347,55 @@ export default function HomeScreen() {
 
   function updateDraft(value: string) {
     setDrafts((current) => ({ ...current, [activeFile.id]: value }));
+  }
+
+  function saveActiveFile() {
+    if (!isDirty) return;
+    setFiles((current) => current.map((file) => file.id === activeFile.id ? { ...file, content: activeContent } : file));
+    setDrafts((current) => { const next = { ...current }; delete next[activeFile.id]; return next; });
+    setEditing(false);
+  }
+
+  function askForName(title: string, defaultValue: string, callback: (value: string) => void) {
+    if (Platform.OS === "ios") {
+      Alert.prompt(title, undefined, (value) => { const trimmed = value.trim(); if (trimmed) callback(trimmed); }, "plain-text", defaultValue);
+    } else {
+      const value = globalThis.prompt?.(title, defaultValue);
+      if (value?.trim()) callback(value.trim());
+    }
+  }
+
+  function createFile() {
+    askForName("New file", "untitled.ts", (name) => {
+      const safeName = name.replace(/[\\/]/g, "-");
+      const id = `${Date.now()}-${safeName}`;
+      const kind = safeName.endsWith(".tsx") ? "tsx" : safeName.endsWith(".ts") ? "ts" : safeName.endsWith(".js") ? "js" : safeName.endsWith(".json") ? "json" : safeName.endsWith(".md") ? "md" : "txt";
+      const file: FileItem = { id, name: safeName, path: safeName, folder: "root", kind, content: "" };
+      setFiles((current) => [...current, file]);
+      setActiveId(id);
+      setOpenTabs((tabs) => [...tabs, id]);
+      setEditing(true);
+    });
+  }
+
+  function renameFile(file: FileItem) {
+    askForName("Rename file", file.name, (name) => {
+      setFiles((current) => current.map((item) => item.id === file.id ? { ...item, name, path: item.folder === "root" ? name : `${item.folder}/${name}` } : item));
+    });
+  }
+
+  function deleteFile(file: FileItem) {
+    const remove = () => {
+      setFiles((current) => current.filter((item) => item.id !== file.id));
+      setDrafts((current) => { const next = { ...current }; delete next[file.id]; return next; });
+      setOpenTabs((tabs) => {
+        const next = tabs.filter((tab) => tab !== file.id);
+        if (activeId === file.id && next.length) setActiveId(next[next.length - 1]);
+        return next.length ? next : [files.find((item) => item.id !== file.id)?.id ?? "scratch"];
+      });
+    };
+    if (Platform.OS === "web") remove();
+    else Alert.alert("Delete file?", file.path, [{ text: "Cancel", style: "cancel" }, { text: "Delete", style: "destructive", onPress: remove }]);
   }
 
   async function runActiveCode() {
@@ -399,13 +470,16 @@ export default function HomeScreen() {
               <Icon name={searchOpen ? "manage-search" : "folder-open"} size={16} color={palette.accent} />
               <Text style={[styles.sectionTitle, { color: palette.text }]}>{searchOpen ? "SEARCH RESULTS" : "EXPLORER"}</Text>
             </View>
-            <Text style={[styles.sectionMeta, { color: palette.muted }]}>{searchOpen ? `${searchResults.length} files` : "WORKSPACE"}</Text>
+            <View style={styles.sectionActions}>
+              <Text style={[styles.sectionMeta, { color: palette.muted }]}>{searchOpen ? `${searchResults.length} files` : `${files.length} files`}</Text>
+              {!searchOpen && <Pressable onPress={createFile} accessibilityLabel="Create file" hitSlop={8}><Icon name="add" size={20} color={palette.accent} /></Pressable>}
+            </View>
           </View>
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.treeContent}>
             {searchOpen ? (
               searchResults.length ? (
                 searchResults.map((file) => (
-                  <FileRow key={file.id} file={file} active={file.id === activeId} palette={palette} onPress={() => openFile(file.id)} />
+                  <FileRow key={file.id} file={file} active={file.id === activeId} palette={palette} onPress={() => openFile(file.id)} onRename={() => renameFile(file)} onDelete={() => deleteFile(file)} />
                 ))
               ) : (
                 <View style={styles.emptySearch}>
@@ -430,7 +504,7 @@ export default function HomeScreen() {
                   </Pressable>
                   {expanded.src && (
                     <>
-                      <FileRow file={FILES[0]} active={FILES[0].id === activeId} palette={palette} onPress={() => openFile(FILES[0].id)} nested />
+                      <FileRow file={files[0]} active={files[0].id === activeId} palette={palette} onPress={() => openFile(files[0].id)} onRename={() => renameFile(files[0])} onDelete={() => deleteFile(files[0])} nested />
                       {NESTED_FOLDERS.map((folder) => (
                         <View key={folder.id}>
                           <Pressable onPress={() => toggleFolder(folder.id)} style={[styles.folderRow, styles.nestedFolderRow]}>
@@ -442,15 +516,15 @@ export default function HomeScreen() {
                           {expanded[folder.id] && folder.files.map((fileId) => {
                             const file = FILES.find((candidate) => candidate.id === fileId);
                             if (!file) return null;
-                            return <FileRow key={`${folder.id}-${file.id}`} file={file} active={file.id === activeId} palette={palette} onPress={() => openFile(file.id)} nested indent={82} />;
+                            return <FileRow key={`${folder.id}-${file.id}`} file={file} active={file.id === activeId} palette={palette} onPress={() => openFile(file.id)} onRename={() => renameFile(file)} onDelete={() => deleteFile(file)} nested indent={82} />;
                           })}
                         </View>
                       ))}
                     </>
                   )}
                 </View>
-                {FILES.filter((file) => file.folder === "root").map((file) => (
-                  <FileRow key={file.id} file={file} active={file.id === activeId} palette={palette} onPress={() => openFile(file.id)} />
+                {files.filter((file) => file.folder === "root").map((file) => (
+                  <FileRow key={file.id} file={file} active={file.id === activeId} palette={palette} onPress={() => openFile(file.id)} onRename={() => renameFile(file)} onDelete={() => deleteFile(file)} />
                 ))}
               </>
             )}
@@ -460,7 +534,7 @@ export default function HomeScreen() {
         <View style={[styles.editor, { backgroundColor: palette.editor }]}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.tabs, { borderBottomColor: palette.border, backgroundColor: palette.panel }]} contentContainerStyle={styles.tabsContent}>
             {openTabs.map((tabId) => {
-              const file = FILES.find((candidate) => candidate.id === tabId);
+              const file = files.find((candidate) => candidate.id === tabId);
               if (!file) return null;
               const selected = file.id === activeId;
               const dirty = (drafts[file.id] ?? file.content) !== file.content;
@@ -489,6 +563,7 @@ export default function HomeScreen() {
                 <Icon name={running ? "hourglass-top" : "play-arrow"} size={17} color={dark ? "#06131B" : "#FFFFFF"} />
                 <Text style={[styles.runButtonText, { color: dark ? "#06131B" : "#FFFFFF" }]}>{running ? "Run…" : "Run"}</Text>
               </Pressable>
+              {isDirty && <Pressable onPress={saveActiveFile} style={({ pressed }) => [styles.editButton, { backgroundColor: pressed ? palette.accentSoft : "transparent" }]}><Icon name="save" size={17} color={palette.green} /><Text style={[styles.editButtonText, { color: palette.green }]}>Save</Text></Pressable>}
               <Pressable onPress={() => setEditing((value) => !value)} style={({ pressed }) => [styles.editButton, { backgroundColor: pressed ? palette.accentSoft : "transparent" }]}>
                 <Icon name={editing ? "done" : "edit"} size={17} color={palette.accent} />
                 <Text style={[styles.editButtonText, { color: palette.accent }]}>{editing ? "Done" : "Edit"}</Text>
@@ -567,14 +642,14 @@ export default function HomeScreen() {
   );
 }
 
-function FileRow({ file, active, palette, onPress, nested = false, indent }: { file: FileItem; active: boolean; palette: Palette; onPress: () => void; nested?: boolean; indent?: number }) {
-  return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.fileRow, { paddingLeft: indent ?? (nested ? 58 : 16) }, active && { backgroundColor: palette.selection, borderLeftColor: palette.accent }, pressed && { opacity: 0.75 }]}>
-      <View style={[styles.fileDot, { backgroundColor: fileColor(file.kind, palette) }]} />
-      <Text style={[styles.fileName, { color: active ? palette.text : palette.muted }]}>{file.name}</Text>
-      {active && <Icon name="chevron-right" size={16} color={palette.accent} />}
-    </Pressable>
-  );
+function FileRow({ file, active, palette, onPress, onRename, onDelete, nested = false, indent }: { file: FileItem; active: boolean; palette: Palette; onPress: () => void; onRename: () => void; onDelete: () => void; nested?: boolean; indent?: number }) {
+  return <Pressable onPress={onPress} onLongPress={onRename} style={({ pressed }) => [styles.fileRow, { paddingLeft: indent ?? (nested ? 58 : 16) }, active && { backgroundColor: palette.selection, borderLeftColor: palette.accent }, pressed && { opacity: 0.75 }]}>
+    <View style={[styles.fileDot, { backgroundColor: fileColor(file.kind, palette) }]} />
+    <Text style={[styles.fileName, { color: active ? palette.text : palette.muted }]}>{file.name}</Text>
+    <Pressable onPress={onRename} hitSlop={8} accessibilityLabel={`Rename ${file.name}`}><Icon name="edit" size={15} color={palette.faint} /></Pressable>
+    <Pressable onPress={onDelete} hitSlop={8} accessibilityLabel={`Delete ${file.name}`}><Icon name="delete-outline" size={17} color={palette.pink} /></Pressable>
+    {active && <Icon name="chevron-right" size={16} color={palette.accent} />}
+  </Pressable>;
 }
 
 const styles = StyleSheet.create({
@@ -592,6 +667,7 @@ const styles = StyleSheet.create({
   explorer: { height: 226, borderBottomWidth: 1 },
   sectionHeader: { height: 42, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   sectionTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  sectionActions: { flexDirection: "row", alignItems: "center", gap: 12 },
   sectionTitle: { fontSize: 11, fontWeight: "800", letterSpacing: 1.4 },
   sectionMeta: { fontSize: 10, fontWeight: "700", letterSpacing: 0.8 },
   treeContent: { paddingBottom: 14 },

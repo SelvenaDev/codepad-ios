@@ -42,11 +42,17 @@ jobs:
             echo "No iOS workspace was generated."
             exit 1
           fi
-          SCHEME="$(xcodebuild -list -workspace "$WORKSPACE" | awk '/Schemes:/{found=1; next} found && NF {print $1; exit}')"
+          # The first workspace scheme can be a CocoaPods scheme (for example,
+          # Pods-CodePad). It archives successfully but does not contain the app.
+          SCHEME="$(xcodebuild -list -workspace "$WORKSPACE" \
+            | awk '/Schemes:/{found=1; next} found && NF {print $1}' \
+            | grep -v '^Pods-' \
+            | head -n 1)"
           if [ -z "$SCHEME" ]; then
             echo "No Xcode scheme was found in $WORKSPACE."
             exit 1
           fi
+          echo "Archiving application scheme: $SCHEME"
           xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
@@ -63,12 +69,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APP_PATH="$(find "$RUNNER_TEMP/CodePad.xcarchive" -type d -name '*.app' -print -quit 2>/dev/null || true)"
+          APP_PATH="$(find "$RUNNER_TEMP/CodePad.xcarchive/Products/Applications" \
+            \( -type d -o -type l \) -name '*.app' -print -quit 2>/dev/null || true)"
           if [ -z "$APP_PATH" ]; then
-            APP_PATH="$(find "$RUNNER_TEMP/CodePad-DerivedData/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit 2>/dev/null || true)"
+            APP_PATH="$(find "$RUNNER_TEMP/CodePad-DerivedData/Build/Products/Release-iphoneos" \
+              -maxdepth 1 \( -type d -o -type l \) -name '*.app' -print -quit 2>/dev/null || true)"
           fi
           if [ -z "$APP_PATH" ]; then
             echo "No archived iOS app was found."
+            echo "Archive contents:"
+            find "$RUNNER_TEMP/CodePad.xcarchive" -maxdepth 4 -print 2>/dev/null || true
             exit 1
           fi
           rm -rf Payload CodePad-SideInstaller.ipa

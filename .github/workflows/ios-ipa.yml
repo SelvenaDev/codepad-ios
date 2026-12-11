@@ -42,12 +42,14 @@ jobs:
             echo "No iOS workspace was generated."
             exit 1
           fi
-          # The first workspace scheme can be a CocoaPods scheme (for example,
-          # Pods-CodePad). It archives successfully but does not contain the app.
-          SCHEME="$(xcodebuild -list -workspace "$WORKSPACE" \
-            | awk '/Schemes:/{found=1; next} found && NF {print $1}' \
-            | grep -v '^Pods-' \
-            | head -n 1)"
+          PROJECT="$(find ios -maxdepth 1 -name '*.xcodeproj' -print -quit)"
+          if [ -z "$PROJECT" ]; then
+            echo "No iOS Xcode project was generated."
+            exit 1
+          fi
+          # Expo creates the application scheme with the same name as the
+          # generated xcodeproj. Never select a Pods-* workspace scheme.
+          SCHEME="$(basename "$PROJECT" .xcodeproj)"
           if [ -z "$SCHEME" ]; then
             echo "No Xcode scheme was found in $WORKSPACE."
             exit 1
@@ -57,12 +59,14 @@ jobs:
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
             -configuration Release \
+            -destination 'generic/platform=iOS' \
             -sdk iphoneos \
             -archivePath "$RUNNER_TEMP/CodePad.xcarchive" \
             -derivedDataPath "$RUNNER_TEMP/CodePad-DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             SKIP_INSTALL=NO \
+            INSTALL_PATH=/Applications \
             archive
 
       - name: Package unsigned IPA
